@@ -91,7 +91,7 @@ Hikari is a WOCS 2026 project. To earn points:
   | `level 3` | 11 | Substantial: work across several parts, or a tricky renderer / audio / native change |
 
 - The level is decided by the maintainers and mentors, usually matching the issue's label. It's final once the pull request is merged.
-- Points are counted only for merged pull requests. The leaderboard is at [woc.codesocial.tech/leaderboard](https://woc.codesocial.tech).
+- Points are counted only for merged pull requests. The leaderboard is at [woc.codesocial.tech/leaderboard](https://woc.codesocial.tech/leaderboard).
 - Please don't open low-value pull requests or split one change into many to collect points; they'll be closed.
 
 ## AI policy
