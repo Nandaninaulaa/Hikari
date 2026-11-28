@@ -237,6 +237,19 @@
 .vl-controls { display: flex; align-items: center; justify-content: center; gap: 28px; }
 .vl .vl-controls .st-icon-btn { border-radius: 50%; }
 .vl-controls-sub { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 10px; min-height: 30px; }
+.vl-input-picker { display: inline-flex; align-items: center; gap: 7px; color: var(--st-text-3); font-size: 11px; white-space: nowrap; }
+.vl-input-picker select {
+  max-width: 210px;
+  height: 28px;
+  padding: 0 8px;
+  border: 0.5px solid var(--st-card-line);
+  border-radius: 7px;
+  background: var(--st-bg);
+  color: var(--st-text);
+  font: 12px var(--st-font);
+}
+.vl-input-picker select:focus-visible { outline: 3px solid var(--st-accent-soft); outline-offset: 1px; }
+.vl-input-picker select:disabled { opacity: 0.55; }
 
 /* training + report */
 .vl-train h2 { margin-bottom: 2px; }
