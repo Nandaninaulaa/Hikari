@@ -8,6 +8,50 @@ import { problemText } from "./wav";
 import type { SendOp } from "./VoiceLab";
 
 const langTag: Record<string, string> = { en: "English", hi: "हिंदी", hinglish: "Hinglish" };
+const MIC_DEVICE_KEY = "hikari.voiceLab.micDevice";
+
+function readMicDevice(): string {
+  try {
+    return localStorage.getItem(MIC_DEVICE_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function saveMicDevice(deviceId: string): void {
+  try {
+    localStorage.setItem(MIC_DEVICE_KEY, deviceId);
+  } catch {
+    // Recording still works for this session when storage is unavailable.
+  }
+}
+
+/** Enumerate again when the recorder opens: browsers may hide device labels until mic permission is granted. */
+function useInputDevices(refreshKey: string): { id: string; name: string }[] {
+  const [devices, setDevices] = useState<{ id: string; name: string }[]>([]);
+  useEffect(() => {
+    const mediaDevices = navigator.mediaDevices;
+    if (!mediaDevices?.enumerateDevices) return;
+    let live = true;
+    const read = async () => {
+      try {
+        const all = await mediaDevices.enumerateDevices();
+        if (!live) return;
+        const inputs = all.filter((d) => d.kind === "audioinput" && d.deviceId && d.deviceId !== "default");
+        setDevices(inputs.map((d, i) => ({ id: d.deviceId, name: d.label || `Microphone ${i + 1}` })));
+      } catch {
+        // Device enumeration is optional; system-default recording remains available.
+      }
+    };
+    void read();
+    mediaDevices.addEventListener?.("devicechange", read);
+    return () => {
+      live = false;
+      mediaDevices.removeEventListener?.("devicechange", read);
+    };
+  }, [refreshKey]);
+  return devices;
+}
 
 /**
  * The recording session: one script line at a time, record → check → send (`clip.saved`, base64 WAV). Takes the UI
@@ -22,7 +66,14 @@ export function RecordSession({ voice, lines, takes, sendOp, setTake, onTrain }:
   setTake: (lineId: string, take: Take) => void;
   onTrain?: () => void;
 }) {
-  const rec = useRecorder(true);
+  const [deviceId, setDeviceId] = useState(readMicDevice);
+  const rec = useRecorder(true, deviceId);
+  const devices = useInputDevices(rec.state);
+  const deviceOptions = [
+    { id: "", name: "System default" },
+    ...(deviceId && !devices.some((d) => d.id === deviceId) ? [{ id: deviceId, name: "Saved microphone (not connected)" }] : []),
+    ...devices,
+  ];
   const player = usePlayer();
   const [picked, setPicked] = useState<number | null>(null);
   const list = lines ?? [];
@@ -113,6 +164,21 @@ export function RecordSession({ voice, lines, takes, sendOp, setTake, onTrain }:
       </div>
       <div className="vl-controls-sub">
         <LevelMeter rms={rec.level.rms} peak={rec.level.peak} live={rec.state === "ready" || recording} />
+        <label className="vl-input-picker" htmlFor="vl-input-device">
+          <span>Microphone</span>
+          <select
+            id="vl-input-device"
+            aria-label="Voice Lab microphone"
+            value={deviceId}
+            disabled={rec.fake || recording}
+            onChange={(e) => {
+              setDeviceId(e.target.value);
+              saveMicDevice(e.target.value);
+            }}
+          >
+            {deviceOptions.map((d) => <option key={d.id || "default"} value={d.id}>{d.name}</option>)}
+          </select>
+        </label>
         {take?.url && !recording && (
           <PlayButton label={`Take ${take.take}${take.durationMs ? ` · ${seconds(take.durationMs)}` : ""}`} playing={player.playing === line.id}
             onPlay={() => player.play(line.id, { url: take.url })} onStop={player.stop} />
