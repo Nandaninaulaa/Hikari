@@ -29,7 +29,7 @@ pnpm dev
 
 `pnpm dev` starts the native app. With no core running, double-click the character (or press and release <kbd>⌥ Space</kbd>) to play the built-in demo. The README's [Quick start](README.md#quick-start) covers Live2D models and the development voice loop.
 
-Most UI work can also be done in the browser: `pnpm -F desktop dev` serves the app at `http://localhost:1420`, for example `/#/studio`, `/#/chat` or `/#/settings`. Panels fall back to sample data there.
+Most UI work can also be done in the browser without building Tauri. The [browser preview guide](docs/DEV-PREVIEW.md) lists every window route, explains the sample-data behavior, and gives copy-pasteable DevTools examples. To start it, run `pnpm -F desktop dev`; the app is served at `http://localhost:1420`.
 
 ## Find something to work on
 
@@ -91,7 +91,7 @@ Hikari is a WOCS 2026 project. To earn points:
   | `level 3` | 11 | Substantial: work across several parts, or a tricky renderer / audio / native change |
 
 - The level is decided by the maintainers and mentors, usually matching the issue's label. It's final once the pull request is merged.
-- Points are counted only for merged pull requests. The leaderboard is at [woc.codesocial.tech/leaderboard](https://woc.codesocial.tech/leaderboard).
+- Points are counted only for merged pull requests. The leaderboard is at [woc.codesocial.tech/leaderboard](https://woc.codesocial.tech).
 - Please don't open low-value pull requests or split one change into many to collect points; they'll be closed.
 
 ## AI policy
