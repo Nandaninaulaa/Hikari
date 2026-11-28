@@ -14,7 +14,9 @@ export class ClipRecorder {
   private nodes: AudioNode[] = [];
   private chunks: Float32Array[] = [];
   private recording = false;
-  private opening?: Promise<void>;
+  private opening?: { deviceId: string; promise: Promise<void> };
+  private generation = 0;
+  private deviceId?: string;
   /** Rate the samples actually come out at (the clip rate, or the device rate if that's lower). */
   rate = CLIP_RATE;
   private onLevel?: (rms: number, peak: number) => void;
@@ -31,42 +33,92 @@ export class ClipRecorder {
     return !!this.ctx;
   }
 
-  open(): Promise<void> {
-    if (this.ctx) return Promise.resolve();
-    this.opening ??= this.doOpen().finally(() => (this.opening = undefined));
-    return this.opening;
+  open(deviceId = ""): Promise<void> {
+    if (this.ctx && this.deviceId === deviceId) return Promise.resolve();
+    if (this.opening?.deviceId === deviceId) return this.opening.promise;
+
+    // A device change is a complete stream replacement, not a second stream layered on the first.
+    this.close();
+    const generation = this.generation;
+    const promise = this.doOpen(deviceId, generation).finally(() => {
+      if (this.opening?.promise === promise) this.opening = undefined;
+    });
+    this.opening = { deviceId, promise };
+    return promise;
   }
 
-  private async doOpen() {
+  private async doOpen(deviceId: string, generation: number): Promise<void> {
     const ctx = new AudioContext();
+    const nodes: AudioNode[] = [];
+    let stream: MediaStream | undefined;
+    let worklet: AudioWorkletNode | undefined;
+
+    const dispose = () => {
+      if (worklet) worklet.port.onmessage = null;
+      nodes.forEach((n) => {
+        try {
+          if (n instanceof AudioScheduledSourceNode) n.stop();
+        } catch {
+          // A source may already have stopped while the device was changing.
+        }
+        n.disconnect();
+      });
+      stream?.getTracks().forEach((t) => t.stop());
+      if (ctx.state !== "closed") void ctx.close();
+    };
+
     try {
       await ctx.audioWorklet.addModule(workletUrl);
+      if (generation !== this.generation) {
+        dispose();
+        return;
+      }
+
       this.rate = Math.min(CLIP_RATE, ctx.sampleRate);
-      const node = new AudioWorkletNode(ctx, "hikari-voicelab-rec", { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1, processorOptions: { outRate: this.rate } });
-      node.port.onmessage = (e: MessageEvent<{ samples: ArrayBuffer; rms: number; peak: number }>) => {
-        if (this.recording) this.chunks.push(new Float32Array(e.data.samples));
-        this.onLevel?.(e.data.rms, e.data.peak);
+      worklet = new AudioWorkletNode(ctx, "hikari-voicelab-rec", { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1, processorOptions: { outRate: this.rate } });
+      worklet.port.onmessage = (e: MessageEvent<{ samples: ArrayBuffer; rms: number; peak: number }>) => {
+        if (this.recording && generation === this.generation) this.chunks.push(new Float32Array(e.data.samples));
+        if (generation === this.generation) this.onLevel?.(e.data.rms, e.data.peak);
       };
       const sink = ctx.createGain();
       sink.gain.value = 0; // pull the worklet without making a sound
-      node.connect(sink).connect(ctx.destination);
-      this.nodes = [node, sink];
-      if (this.fake) this.nodes.push(...fakeVoice(ctx, node));
+      worklet.connect(sink).connect(ctx.destination);
+      nodes.push(worklet, sink);
+
+      if (this.fake) nodes.push(...fakeVoice(ctx, worklet));
       else {
-        this.stream = await navigator.mediaDevices.getUserMedia({
-          audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
+            channelCount: 1,
+            echoCancellation: false,
+            noiseSuppression: false,
+            autoGainControl: false,
+          },
         });
-        const src = ctx.createMediaStreamSource(this.stream);
-        src.connect(node);
-        this.nodes.push(src);
+        if (generation !== this.generation) {
+          dispose();
+          return;
+        }
+        const src = ctx.createMediaStreamSource(stream);
+        src.connect(worklet);
+        nodes.push(src);
       }
+
       if (ctx.state === "suspended") await ctx.resume();
+      if (generation !== this.generation) {
+        dispose();
+        return;
+      }
+
       this.ctx = ctx;
+      this.nodes = nodes;
+      this.stream = stream;
+      this.deviceId = deviceId;
     } catch (e) {
-      this.stream?.getTracks().forEach((t) => t.stop());
-      this.stream = undefined;
-      void ctx.close();
-      throw e;
+      dispose();
+      // Closing or switching while getUserMedia is pending is an expected cancellation.
+      if (generation === this.generation) throw e;
     }
   }
 
@@ -90,16 +142,25 @@ export class ClipRecorder {
   }
 
   close() {
+    this.generation += 1;
+    this.opening = undefined;
     this.recording = false;
+    this.chunks = [];
     this.nodes.forEach((n) => {
-      if (n instanceof AudioScheduledSourceNode) n.stop();
+      try {
+        if (n instanceof AudioScheduledSourceNode) n.stop();
+      } catch {
+        // A source may already have stopped.
+      }
       n.disconnect();
     });
     this.nodes = [];
     this.stream?.getTracks().forEach((t) => t.stop());
     this.stream = undefined;
-    void this.ctx?.close();
+    this.deviceId = undefined;
+    const ctx = this.ctx;
     this.ctx = undefined;
+    if (ctx && ctx.state !== "closed") void ctx.close();
   }
 }
 
@@ -145,7 +206,7 @@ export type RecorderState = "closed" | "ready" | "recording" | "error";
  * The window's one recorder, open while `active`. Level is reported ~20×/s for the meter.
  * Errors (permission denied, no device) come back as text for the UI.
  */
-export function useRecorder(active: boolean) {
+export function useRecorder(active: boolean, deviceId = "") {
   const [rec] = useState(() => new ClipRecorder(fakeMicWanted()));
   const [opened, setOpened] = useState(false);
   const [recording, setRecording] = useState(false);
@@ -155,8 +216,12 @@ export function useRecorder(active: boolean) {
   useEffect(() => {
     if (!active) return;
     let live = true;
+    setOpened(false);
+    setRecording(false);
+    setError(undefined);
+    setLevel({ rms: 0, peak: 0 });
     rec.listen((rms, peak) => live && setLevel({ rms, peak }));
-    rec.open().then(
+    rec.open(deviceId).then(
       () => live && (setOpened(true), setError(undefined)),
       (e: unknown) => live && setError(micError(e)),
     );
@@ -168,7 +233,7 @@ export function useRecorder(active: boolean) {
       setRecording(false);
       setLevel({ rms: 0, peak: 0 });
     };
-  }, [active, rec]);
+  }, [active, deviceId, rec]);
 
   const start = useCallback(() => {
     if (!rec.isOpen) return false;
