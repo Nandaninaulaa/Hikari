@@ -11,6 +11,7 @@ import { base64ToBytes, bytesToBase64, CLIP_RATE, encodeWav, takeProblems, takeS
 export class ClipRecorder {
   private ctx?: AudioContext;
   private stream?: MediaStream;
+  private worklet?: AudioWorkletNode;
   private nodes: AudioNode[] = [];
   private chunks: Float32Array[] = [];
   private recording = false;
@@ -112,6 +113,7 @@ export class ClipRecorder {
       }
 
       this.ctx = ctx;
+      this.worklet = worklet;
       this.nodes = nodes;
       this.stream = stream;
       this.deviceId = deviceId;
@@ -146,6 +148,8 @@ export class ClipRecorder {
     this.opening = undefined;
     this.recording = false;
     this.chunks = [];
+    if (this.worklet) this.worklet.port.onmessage = null;
+    this.worklet = undefined;
     this.nodes.forEach((n) => {
       try {
         if (n instanceof AudioScheduledSourceNode) n.stop();
